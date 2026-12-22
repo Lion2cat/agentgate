@@ -9,6 +9,7 @@ use gate::pricing::lookup_price;
 use gate::proxy::{GatewayState, build_router};
 use gate::stats::{StatsSnapshot, StatsStore};
 use gate::tui::{fmt_bytes, run_top};
+use gate::watcher::{poll_once, spawn_live_session_watcher};
 use gate_clean::{CleanConfig, Level, clean_request};
 use gate_janitor::{
     JanitorConfig, apply_plan, default_home_dir, default_state_dir, find_orphan_processes,
@@ -162,6 +163,7 @@ async fn main() -> Result<()> {
 
             let listen_addr = cfg.listen.clone();
             let clean_lvl = cfg.clean.level;
+            spawn_live_session_watcher(home.clone(), stats.clone());
             let state = GatewayState::new(cfg, stats)?;
             let app = build_router(state);
 
@@ -195,6 +197,7 @@ async fn main() -> Result<()> {
                 && let Ok(listener) = tokio::net::TcpListener::bind(&addr).await
             {
                 let stats = Arc::new(StatsStore::load_or_new(&state_dir));
+                spawn_live_session_watcher(home.clone(), stats.clone());
                 let state = GatewayState::new(cfg.clone(), stats)?;
                 let app = build_router(state);
                 tokio::spawn(async move {
@@ -241,6 +244,7 @@ async fn main() -> Result<()> {
                 println!("AgentGate telemetry reset.");
                 return Ok(());
             }
+            let _ = poll_once(&home, &store);
             let snap: StatsSnapshot = store.snapshot();
             println!("=== AgentGate Telemetry ===");
             println!(

@@ -61,6 +61,8 @@ pub struct StatsSnapshot {
     pub by_model: BTreeMap<String, ModelStats>,
     pub scan_alerts: VecDeque<String>,
     pub recent: VecDeque<RequestEvent>,
+    #[serde(default)]
+    pub watched_cursors: BTreeMap<String, u64>,
 }
 
 impl StatsSnapshot {
@@ -172,6 +174,27 @@ impl StatsStore {
 
     pub fn snapshot(&self) -> StatsSnapshot {
         self.inner.lock().unwrap().clone()
+    }
+
+    pub fn cursor_for(&self, key: &str) -> u64 {
+        self.inner
+            .lock()
+            .unwrap()
+            .watched_cursors
+            .get(key)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn set_cursor(&self, key: String, offset: u64) {
+        let mut g = self.inner.lock().unwrap();
+        if g.watched_cursors.get(&key) == Some(&offset) {
+            return;
+        }
+        g.watched_cursors.insert(key, offset);
+        let cloned = g.clone();
+        drop(g);
+        let _ = self.persist(&cloned);
     }
 
     fn persist(&self, snap: &StatsSnapshot) -> std::io::Result<()> {
