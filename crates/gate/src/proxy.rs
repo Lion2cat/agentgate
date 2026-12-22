@@ -71,6 +71,7 @@ pub fn build_router(state: Arc<GatewayState>) -> Router {
         .route("/health", get(handle_health))
         .route("/gate/stats", get(handle_stats))
         .route("/gate/reset", post(handle_reset))
+        .route("/gate/selftest", post(handle_selftest))
         .with_state(state)
 }
 
@@ -90,6 +91,50 @@ async fn handle_stats(State(state): State<Arc<GatewayState>>) -> Json<Value> {
 async fn handle_reset(State(state): State<Arc<GatewayState>>) -> Json<Value> {
     state.stats.reset();
     Json(json!({"reset": true}))
+}
+
+async fn handle_selftest(State(state): State<Arc<GatewayState>>) -> Json<Value> {
+    let started = Instant::now();
+    let noisy = format!(
+        "\x1b[32mDownloading 10%\rDownloading 60%\rDownloading 100%\x1b[0m\n{}",
+        "info: compiling crate_dep v0.1.0\n".repeat(250)
+    );
+    let mut sample = json!({
+        "model": "selftest",
+        "system": "selftest",
+        "messages": [
+            {"role": "user", "content": "verify listener"},
+            {"role": "assistant", "content": [
+                {"type": "tool_use", "id": "st1", "name": "bash", "input": {"command": "cargo build"}}
+            ]},
+            {"role": "user", "content": [
+                {"type": "tool_result", "tool_use_id": "st1", "content": noisy}
+            ]}
+        ]
+    });
+    let rep = clean_request(&mut sample, &state.cfg.clean);
+    record_telemetry(
+        &state.stats,
+        ProviderKind::Anthropic,
+        "selftest",
+        "local",
+        "selftest-probe",
+        200,
+        started.elapsed().as_millis() as u64,
+        &rep,
+        UsageCounts {
+            input_tokens: 120,
+            output_tokens: 32,
+            cache_read_tokens: 380,
+            cache_creation_tokens: 0,
+        },
+        0,
+    );
+    Json(json!({
+        "ok": true,
+        "chars_saved": rep.chars_saved,
+        "est_tokens_saved": rep.est_tokens_saved
+    }))
 }
 
 async fn handle_list_models(State(state): State<Arc<GatewayState>>) -> Json<Value> {

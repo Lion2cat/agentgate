@@ -27,7 +27,7 @@ struct Cli {
     config: Option<PathBuf>,
 
     #[command(subcommand)]
-    cmd: Commands,
+    cmd: Option<Commands>,
 }
 
 #[derive(Subcommand)]
@@ -44,11 +44,20 @@ enum Commands {
         #[arg(long)]
         no_startup_clean: bool,
     },
-    /// Open the live Ratatui dashboard (tokens saved, cache hit rate, cost, anti-scan alerts).
+    /// Open the live Ratatui dashboard (auto-starts the gateway listener if not already running!).
     Top {
-        /// Gateway address to poll.
+        /// Gateway address to bind/poll.
         #[arg(short, long)]
         addr: Option<String>,
+        /// Viewer-only mode: do not auto-start an embedded listener if port is free.
+        #[arg(long)]
+        no_serve: bool,
+    },
+    /// Launch any CLI agent pre-wired to AgentGate (`gate run codex`, `gate run claude`, etc.).
+    Run {
+        /// Agent command and arguments to execute.
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        command: Vec<String>,
     },
     /// Print cumulative gateway & context-cleaning statistics.
     Stats {
@@ -112,7 +121,12 @@ async fn main() -> Result<()> {
     let state_dir = default_state_dir(&home);
     let (mut cfg, loaded_from) = GatewayConfig::load(cli.config.as_deref(), &home)?;
 
-    match cli.cmd {
+    let cmd = cli.cmd.unwrap_or(Commands::Top {
+        addr: None,
+        no_serve: false,
+    });
+
+    match cmd {
         Commands::Serve {
             listen,
             clean_level,
@@ -174,8 +188,19 @@ async fn main() -> Result<()> {
                 .await?;
         }
 
-        Commands::Top { addr } => {
+        Commands::Top { addr, no_serve } => {
             let addr = addr.unwrap_or_else(|| cfg.listen.clone());
+            cfg.listen = addr.clone();
+            if !no_serve
+                && let Ok(listener) = tokio::net::TcpListener::bind(&addr).await
+            {
+                let stats = Arc::new(StatsStore::load_or_new(&state_dir));
+                let state = GatewayState::new(cfg.clone(), stats)?;
+                let app = build_router(state);
+                tokio::spawn(async move {
+                    let _ = axum::serve(listener, app).await;
+                });
+            }
             let jcfg = JanitorConfig {
                 home_dir: home,
                 state_dir: state_dir.clone(),
@@ -183,6 +208,30 @@ async fn main() -> Result<()> {
                 ..JanitorConfig::default()
             };
             run_top(&addr, &state_dir, jcfg).await?;
+        }
+
+        Commands::Run { command } => {
+            let addr = cfg.listen.clone();
+            if let Ok(listener) = tokio::net::TcpListener::bind(&addr).await {
+                let stats = Arc::new(StatsStore::load_or_new(&state_dir));
+                let state = GatewayState::new(cfg.clone(), stats)?;
+                let app = build_router(state);
+                tokio::spawn(async move {
+                    let _ = axum::serve(listener, app).await;
+                });
+                eprintln!("[agentgate] Started embedded gateway on http://{addr}");
+            } else {
+                eprintln!("[agentgate] Routing through active gateway on http://{addr}");
+            }
+
+            let status = std::process::Command::new(&command[0])
+                .args(&command[1..])
+                .env("ANTHROPIC_BASE_URL", format!("http://{addr}"))
+                .env("OPENAI_BASE_URL", format!("http://{addr}/v1"))
+                .env("GEMINI_API_BASE_URL", format!("http://{addr}/v1beta"))
+                .status()
+                .with_context(|| format!("failed launching '{}'", command[0]))?;
+            std::process::exit(status.code().unwrap_or(1));
         }
 
         Commands::Stats { reset } => {

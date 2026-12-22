@@ -42,10 +42,12 @@ async fn top_loop<B: Backend>(
         .build()?;
     let stats_url = format!("http://{gateway_addr}/gate/stats");
     let reset_url = format!("http://{gateway_addr}/gate/reset");
+    let selftest_url = format!("http://{gateway_addr}/gate/selftest");
 
     let mut snap = StatsSnapshot::default();
     let mut live_online = false;
-    let mut status_banner = String::from("Keys: [q] quit  [c] sweep agent disk caches  [r] reset stats");
+    let mut status_banner =
+        String::from("Keys: [q] quit  [t] test listener  [c] sweep disk caches  [r] reset stats");
     let mut last_fetch = Instant::now() - Duration::from_secs(5);
 
     loop {
@@ -91,6 +93,19 @@ async fn top_loop<B: Backend>(
                         );
                     }
                 }
+                KeyCode::Char('t') => match client.post(&selftest_url).send().await {
+                    Ok(r) if r.status().is_success() => {
+                        last_fetch = Instant::now() - Duration::from_secs(5);
+                        status_banner = format!(
+                            "Self-test passed: http://{gateway_addr} is actively listening & cleaning!"
+                        );
+                    }
+                    _ => {
+                        status_banner = format!(
+                            "Listener at http://{gateway_addr} did not respond (check port conflict)."
+                        );
+                    }
+                },
                 KeyCode::Char('r') => {
                     let _ = client.post(&reset_url).send().await;
                     snap = StatsSnapshot::default();
