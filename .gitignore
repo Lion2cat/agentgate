@@ -1,0 +1,4 @@
+/target/
+agentgate.toml
+*.log
+.DS_Store

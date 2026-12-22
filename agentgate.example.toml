@@ -1,0 +1,78 @@
+listen = "127.0.0.1:3456"
+auto_clean_disk_on_start = true
+disk_retention_days = 7
+
+[clean]
+level = "aggressive"
+protect_recent = 6
+epoch = 4
+long_output_chars = 6000
+head_lines = 40
+tail_lines = 40
+max_important_lines = 30
+max_templates = 20
+old_output_chars = 1500
+old_head_lines = 8
+old_tail_lines = 8
+dedupe_min_chars = 300
+
+[router]
+default = ""
+long_context_threshold_tokens = 60000
+fallbacks = []
+
+[[providers]]
+name = "anthropic"
+kind = "anthropic"
+base_url = "https://api.anthropic.com"
+api_keys = ["$ANTHROPIC_API_KEY"]
+models = [
+    "claude-sonnet-4-5",
+    "claude-opus-4-5",
+    "claude-3-5-haiku-latest",
+]
+
+[[providers]]
+name = "openai"
+kind = "openai"
+base_url = "https://api.openai.com/v1"
+api_keys = ["$OPENAI_API_KEY"]
+models = [
+    "gpt-4o",
+    "gpt-4o-mini",
+    "o3-mini",
+]
+
+[[providers]]
+name = "gemini"
+kind = "openai"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+api_keys = ["$GEMINI_API_KEY"]
+models = [
+    "gemini-2.5-pro",
+    "gemini-2.5-flash",
+]
+
+[[providers]]
+name = "deepseek"
+kind = "openai"
+base_url = "https://api.deepseek.com/v1"
+api_keys = ["$DEEPSEEK_API_KEY"]
+models = [
+    "deepseek-chat",
+    "deepseek-reasoner",
+]
+
+[[providers]]
+name = "openrouter"
+kind = "openai"
+base_url = "https://openrouter.ai/api/v1"
+api_keys = ["$OPENROUTER_API_KEY"]
+models = []
+
+[[providers]]
+name = "ollama"
+kind = "openai"
+base_url = "http://127.0.0.1:11434/v1"
+api_keys = ["ollama"]
+models = ["qwen2.5-coder:14b"]
