@@ -14,7 +14,6 @@ use std::time::{Duration, SystemTime};
 use gate_clean::text;
 use serde_json::Value;
 
-use crate::pricing::lookup_price;
 use crate::stats::{RequestEvent, StatsStore, now_unix};
 
 pub fn spawn_live_session_watcher(home_dir: PathBuf, stats: Arc<StatsStore>) {
@@ -40,37 +39,39 @@ pub fn poll_once(home_dir: &Path, stats: &StatsStore) -> usize {
 }
 
 fn newest_antigravity_transcript(home_dir: &Path) -> Option<PathBuf> {
-    let brain = home_dir
-        .join(".gemini")
-        .join("antigravity-cli")
-        .join("brain");
-    let rd = fs::read_dir(&brain).ok()?;
-    let mut dirs: Vec<(SystemTime, PathBuf)> = rd
-        .flatten()
-        .filter_map(|e| {
-            let m = e.metadata().ok()?;
-            if m.is_dir() {
-                Some((m.modified().ok()?, e.path()))
-            } else {
-                None
-            }
-        })
-        .collect();
-    // Only check the top 3 most recently modified conversation dirs!
-    dirs.sort_by(|a, b| b.0.cmp(&a.0));
-
     let mut best: Option<(SystemTime, PathBuf)> = None;
-    for (_, d) in dirs.into_iter().take(3) {
-        let log = d
-            .join(".system_generated")
-            .join("logs")
-            .join("transcript.jsonl");
-        if let Ok(meta) = fs::metadata(&log)
-            && let Ok(mtime) = meta.modified()
-        {
-            match &best {
-                Some((bm, _)) if *bm >= mtime => {}
-                _ => best = Some((mtime, log)),
+    // Support both Antigravity CLI (`antigravity-cli`) and Antigravity Desktop App (`antigravity`).
+    for app_folder in ["antigravity-cli", "antigravity"] {
+        let brain = home_dir.join(".gemini").join(app_folder).join("brain");
+        let Ok(rd) = fs::read_dir(&brain) else {
+            continue;
+        };
+        let mut dirs: Vec<(SystemTime, PathBuf)> = rd
+            .flatten()
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                if m.is_dir() {
+                    Some((m.modified().ok()?, e.path()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        // Only check the top 3 most recently modified conversation dirs!
+        dirs.sort_by(|a, b| b.0.cmp(&a.0));
+
+        for (_, d) in dirs.into_iter().take(3) {
+            let log = d
+                .join(".system_generated")
+                .join("logs")
+                .join("transcript.jsonl");
+            if let Ok(meta) = fs::metadata(&log)
+                && let Ok(mtime) = meta.modified()
+            {
+                match &best {
+                    Some((bm, _)) if *bm >= mtime => {}
+                    _ => best = Some((mtime, log)),
+                }
             }
         }
     }
@@ -197,10 +198,6 @@ fn tail_antigravity_jsonl(path: &Path, stats: &StatsStore) -> usize {
             let saved_chars = pending_raw_chars.saturating_sub(pending_clean_chars);
             let est_tokens_saved = (saved_chars / 4) as u64;
 
-            let price = lookup_price(&model);
-            let cost_usd = price.cost_usd(input_tokens, output_tokens, cache_read_tokens, 0);
-            let saved_usd = price.saved_usd(est_tokens_saved);
-
             let ev = RequestEvent {
                 timestamp_unix: now_unix(),
                 inbound_format: "agy-log".to_string(),
@@ -215,8 +212,6 @@ fn tail_antigravity_jsonl(path: &Path, stats: &StatsStore) -> usize {
                 input_tokens,
                 output_tokens,
                 cache_read_tokens,
-                cost_usd,
-                saved_usd,
             };
             stats.record_request(ev, 0, alerts);
             pending_raw_chars = 0;
@@ -287,8 +282,6 @@ fn tail_claude_jsonl(path: &Path, stats: &StatsStore) -> usize {
         if input_tokens == 0 && output_tokens == 0 && cache_read_tokens == 0 {
             continue;
         }
-        let price = lookup_price(&model);
-        let cost_usd = price.cost_usd(input_tokens, output_tokens, cache_read_tokens, 0);
         let ev = RequestEvent {
             timestamp_unix: now_unix(),
             inbound_format: "cc-log".to_string(),
@@ -303,8 +296,6 @@ fn tail_claude_jsonl(path: &Path, stats: &StatsStore) -> usize {
             input_tokens,
             output_tokens,
             cache_read_tokens,
-            cost_usd,
-            saved_usd: 0.0,
         };
         stats.record_request(ev, 0, Vec::new());
         count += 1;

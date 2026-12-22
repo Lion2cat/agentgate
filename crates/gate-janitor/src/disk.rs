@@ -234,25 +234,27 @@ pub fn scan_whitelist(cfg: &JanitorConfig) -> ScanPlan {
             now,
             &mut plan,
         );
-        let agy = gemini.join("antigravity-cli");
-        if agy.is_dir() {
-            collect_flat_children(
-                &agy.join("crashes"),
-                "antigravity",
-                Category::EphemeralCache,
-                cache_min_age,
-                now,
-                &mut plan,
-            );
-            for sub in ["cache", "log"] {
+        for agy_folder in ["antigravity-cli", "antigravity"] {
+            let agy = gemini.join(agy_folder);
+            if agy.is_dir() {
                 collect_flat_children(
-                    &agy.join(sub),
+                    &agy.join("crashes"),
                     "antigravity",
-                    Category::OldTranscript,
-                    old_min_age,
+                    Category::EphemeralCache,
+                    cache_min_age,
                     now,
                     &mut plan,
                 );
+                for sub in ["cache", "log"] {
+                    collect_flat_children(
+                        &agy.join(sub),
+                        "antigravity",
+                        Category::OldTranscript,
+                        old_min_age,
+                        now,
+                        &mut plan,
+                    );
+                }
             }
         }
     }

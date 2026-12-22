@@ -2,7 +2,7 @@
 
 **High-performance multi-model local gateway + aggressive context & disk garbage cleaner for AI coding agents — with zero full-disk scanning.**
 
-Built in Rust as a single cross-platform binary (`gate`), fusing the routing ergonomics of [`claude-code-router`](https://github.com/musistudio/claude-code-router), offline model pricing from [`LiteLLM`](https://github.com/BerriAI/litellm), cache-safe context garbage compression, and a whitelist-only reversible disk/process janitor.
+Built in Rust as a single cross-platform binary (`gate`), focused purely on **eliminating AI agent process bloat** (context garbage, disk cache/session bloat, and orphaned background processes) while routing across any model without scanning your hard drive.
 
 ---
 
@@ -29,8 +29,9 @@ Built in Rust as a single cross-platform binary (`gate`), fusing the routing erg
    - Protects `memory/`, `settings.json`, `CLAUDE.md`, credentials, and Codex SQLite databases (surfaces safe `codex delete <id>` advisories instead of raw-deleting indexed files).
    - Salvages token usage metrics from old `.jsonl` transcripts before cleaning, moves items to an undoable vault (`gate clean --undo`) or OS Recycle Bin (`--system-trash`), and caps its own vault size.
 
-4. **Anti-Scan Guard & Live Ratatui Dashboard (`gate top`, `gate stats`)**
-   - Detects when an agent attempts wide recursive scans (`find /`, `Get-ChildItem -Recurse C:\`, `node_modules` crawls, or reading the same file 3+ times) and raises live alerts.
+4. **Anti-Scan Guard & Live Hygiene Dashboard (`gate`, `gate top`, `gate stats`)**
+   - Passively tails active OAuth agent transcripts (`agy` CLI / Antigravity Desktop App, etc.) with byte-offset cursors (zero disk scan) alongside proxied agents (`gate run <agent>`).
+   - Flags excessive recursive disk scans (`find /`, `Get-ChildItem -Recurse C:\`, `node_modules` crawls) and advises when active context windows grow bloated (`/compact`).
 
 ---
 

@@ -86,6 +86,7 @@ async fn top_loop<B: Backend>(
                         status_banner = String::from("Whitelist sweep: already clean (0 bytes).");
                     } else if let Ok(rep) = apply_plan(&janitor_cfg, &plan) {
                         snap.disk_bytes_reclaimed += rep.bytes_reclaimed;
+                        snap.disk_items_cleaned += rep.items_cleaned as u64;
                         status_banner = format!(
                             "Cleaned {} items ({}), undoable via `gate clean --undo`",
                             rep.items_cleaned,
@@ -169,17 +170,24 @@ fn draw_ui(
     ))
     .block(Block::default().title(" Traffic ").borders(Borders::ALL));
 
+    let active_ctx = snap.latest_context_tokens();
+    let ctx_hint = if active_ctx >= 150_000 {
+        format!("Active Win: {}k (/compact!)", active_ctx / 1000)
+    } else {
+        format!("Active Win: {}k tok", active_ctx / 1000)
+    };
+
     let card2 = Paragraph::new(format!(
-        "Saved: {} tok ({:.1}%)\nDisk Reclaimed: {}",
+        "Cleaned: {} tok ({:.1}%)\n{}",
         snap.total_tokens_saved,
         snap.context_reduction_pct(),
-        fmt_bytes(snap.disk_bytes_reclaimed)
+        ctx_hint
     ))
     .style(Style::default().fg(Color::Green))
-    .block(Block::default().title(" Garbage Cleaned ").borders(Borders::ALL));
+    .block(Block::default().title(" Context Garbage ").borders(Borders::ALL));
 
     let card3 = Paragraph::new(format!(
-        "Cache Hit: {:.1}%\nRead: {} | Uncached: {}",
+        "Cache Hit: {:.1}%\nRead: {} | New: {}",
         snap.cache_hit_pct(),
         snap.total_cache_read_tokens,
         snap.total_input_tokens
@@ -188,11 +196,13 @@ fn draw_ui(
     .block(Block::default().title(" Prompt Cache ").borders(Borders::ALL));
 
     let card4 = Paragraph::new(format!(
-        "Spend: ${:.4}\nEst. Saved: ${:.4}",
-        snap.total_cost_usd, snap.total_saved_usd
+        "Disk Freed: {} ({} files)\nScan Alerts: {}",
+        fmt_bytes(snap.disk_bytes_reclaimed),
+        snap.disk_items_cleaned,
+        snap.scan_alerts.len()
     ))
     .style(Style::default().fg(Color::Yellow))
-    .block(Block::default().title(" Cost & Savings ").borders(Borders::ALL));
+    .block(Block::default().title(" Disk & Anti-Scan ").borders(Borders::ALL));
 
     f.render_widget(card1, kpis[0]);
     f.render_widget(card2, kpis[1]);
@@ -214,7 +224,7 @@ fn draw_ui(
                 Cell::from(m.requests.to_string()),
                 Cell::from(format!("{}", m.cleaned_tokens_saved)),
                 Cell::from(format!("{}", m.cache_read_tokens)),
-                Cell::from(format!("${:.4}", m.cost_usd)),
+                Cell::from(format!("{}", m.output_tokens)),
             ])
         })
         .collect();
@@ -229,10 +239,10 @@ fn draw_ui(
         ],
     )
     .header(
-        Row::new(["Provider/Model", "Reqs", "SavedTok", "CacheTok", "Cost"])
+        Row::new(["Source / Model", "Turns", "CleanedTok", "CacheTok", "OutTok"])
             .style(Style::default().fg(Color::Cyan).bold()),
     )
-    .block(Block::default().title(" Models ").borders(Borders::ALL));
+    .block(Block::default().title(" Active Models ").borders(Borders::ALL));
     f.render_widget(model_table, mid[0]);
 
     let alert_text = if snap.scan_alerts.is_empty() {
@@ -273,7 +283,7 @@ fn draw_ui(
                 Cell::from(format!("{}ms", ev.latency_ms)),
                 Cell::from(format!("-{} tok", ev.est_tokens_saved)),
                 Cell::from(format!("{}/{}", ev.input_tokens, ev.cache_read_tokens)),
-                Cell::from(format!("${:.5}", ev.cost_usd)),
+                Cell::from(format!("{}", ev.output_tokens)),
             ])
         })
         .collect();
@@ -285,19 +295,19 @@ fn draw_ui(
             Constraint::Length(7),
             Constraint::Length(9),
             Constraint::Length(12),
-            Constraint::Length(14),
-            Constraint::Length(11),
+            Constraint::Length(16),
+            Constraint::Length(9),
         ],
     )
     .header(
         Row::new([
-            "Inbound",
-            "Routed To",
-            "HTTP",
+            "Source",
+            "Model",
+            "Status",
             "Latency",
             "Cleaned",
-            "In/Cached",
-            "Cost",
+            "New/CachedIn",
+            "OutTok",
         ])
         .style(Style::default().fg(Color::Cyan).bold()),
     )

@@ -17,7 +17,6 @@ use gate_clean::{CleanConfig, CleanReport, Level, clean_request};
 use serde_json::{Value, json};
 
 use crate::config::{GatewayConfig, ProviderConfig, ProviderKind};
-use crate::pricing::lookup_price;
 use crate::stats::{RequestEvent, StatsStore, now_unix};
 use crate::translate::{
     AnthropicToOpenAiSse, OpenAiToAnthropicSse, PassiveSseUsageObserver, UsageCounts,
@@ -786,14 +785,6 @@ fn record_telemetry(
     usage: UsageCounts,
     failovers: u64,
 ) {
-    let price = lookup_price(routed_model);
-    let cost_usd = price.cost_usd(
-        usage.input_tokens,
-        usage.output_tokens,
-        usage.cache_read_tokens,
-        usage.cache_creation_tokens,
-    );
-    let saved_usd = price.saved_usd(clean_rep.est_tokens_saved as u64);
     let alerts: Vec<String> = clean_rep
         .scan_warnings
         .iter()
@@ -816,8 +807,6 @@ fn record_telemetry(
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
         cache_read_tokens: usage.cache_read_tokens,
-        cost_usd,
-        saved_usd,
     };
     stats.record_request(ev, failovers, alerts);
 }

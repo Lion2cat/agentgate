@@ -5,7 +5,6 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use clap::{Parser, Subcommand};
 use gate::config::GatewayConfig;
-use gate::pricing::lookup_price;
 use gate::proxy::{GatewayState, build_router};
 use gate::stats::{StatsSnapshot, StatsStore};
 use gate::tui::{fmt_bytes, run_top};
@@ -152,7 +151,7 @@ async fn main() -> Result<()> {
                 if !plan.candidates.is_empty()
                     && let Ok(rep) = apply_plan(&jcfg, &plan)
                 {
-                    stats.record_disk_reclaimed(rep.bytes_reclaimed);
+                    stats.record_disk_reclaimed(rep.items_cleaned, rep.bytes_reclaimed);
                     println!(
                         "[startup-clean] Reclaimed {} across {} agent cache/old files (undo: `gate clean --undo`)",
                         fmt_bytes(rep.bytes_reclaimed),
@@ -246,36 +245,40 @@ async fn main() -> Result<()> {
             }
             let _ = poll_once(&home, &store);
             let snap: StatsSnapshot = store.snapshot();
-            println!("=== AgentGate Telemetry ===");
+            println!("=== AgentGate Hygiene & Cleaning Stats ===");
             println!(
-                "Requests         : {} ({} errors, {} failovers)",
+                "Turns Tracked    : {} ({} errors, {} failovers)",
                 snap.total_requests, snap.total_errors, snap.total_failovers
             );
             println!(
-                "Context Cleaned  : {} tokens saved ({:.1}% tool-output reduction)",
+                "Context Cleaned  : {} tokens stripped ({:.1}% tool-output bloat removed)",
                 snap.total_tokens_saved,
                 snap.context_reduction_pct()
             );
             println!(
-                "Prompt Cache Hit : {:.1}% ({} cached / {} uncached input tokens)",
+                "Active Window    : {} tokens (Prompt Cache Hit: {:.1}%, {} cached / {} new)",
+                snap.latest_context_tokens(),
                 snap.cache_hit_pct(),
                 snap.total_cache_read_tokens,
                 snap.total_input_tokens
             );
+            if snap.latest_context_tokens() >= 150_000 {
+                println!(
+                    "  -> Tip: Active context window is large ({}k tok); consider running `/compact` in your CLI.",
+                    snap.latest_context_tokens() / 1000
+                );
+            }
             println!(
-                "Spend & Savings  : ${:.4} spent | ~${:.4} saved by context cleaning",
-                snap.total_cost_usd, snap.total_saved_usd
-            );
-            println!(
-                "Disk Reclaimed   : {}",
-                fmt_bytes(snap.disk_bytes_reclaimed)
+                "Disk Reclaimed   : {} ({} garbage files/dirs cleaned)",
+                fmt_bytes(snap.disk_bytes_reclaimed),
+                snap.disk_items_cleaned
             );
             if !snap.by_model.is_empty() {
-                println!("\nPer-Model Breakdown:");
+                println!("\nPer-Model Hygiene Breakdown:");
                 for (model, m) in &snap.by_model {
                     println!(
-                        "  {:<32} {:>5} reqs | -{:>7} tok | cache {:>8} | ${:.4}",
-                        model, m.requests, m.cleaned_tokens_saved, m.cache_read_tokens, m.cost_usd
+                        "  {:<34} {:>5} turns | -{:>7} tok cleaned | cache {:>9} | out {:>7}",
+                        model, m.requests, m.cleaned_tokens_saved, m.cache_read_tokens, m.output_tokens
                     );
                 }
             }
@@ -358,7 +361,7 @@ async fn main() -> Result<()> {
             if apply && !plan.candidates.is_empty() {
                 let rep = apply_plan(&jcfg, &plan)?;
                 let store = StatsStore::load_or_new(&state_dir);
-                store.record_disk_reclaimed(rep.bytes_reclaimed);
+                store.record_disk_reclaimed(rep.items_cleaned, rep.bytes_reclaimed);
                 println!(
                     "\nCleaned {} items, reclaimed {}.",
                     rep.items_cleaned,
@@ -424,17 +427,11 @@ async fn main() -> Result<()> {
                 .with_context(|| format!("failed reading {}", file.display()))?;
             let mut val: serde_json::Value =
                 serde_json::from_str(&raw).context("input must be a valid JSON request")?;
-            let model = val
-                .get("model")
-                .and_then(|m| m.as_str())
-                .unwrap_or("claude-sonnet-4-5")
-                .to_string();
             let ccfg = CleanConfig {
                 level,
                 ..cfg.clean.clone()
             };
             let rep = clean_request(&mut val, &ccfg);
-            let price = lookup_price(&model);
             let pct = if rep.raw_chars == 0 {
                 0.0
             } else {
@@ -450,10 +447,8 @@ async fn main() -> Result<()> {
                 rep.raw_chars, rep.cleaned_chars, rep.chars_saved, pct
             );
             println!(
-                "Est. tokens saved  : ~{} tokens (~${:.5} saved per turn on '{}')",
-                rep.est_tokens_saved,
-                price.saved_usd(rep.est_tokens_saved as u64),
-                model
+                "Est. tokens saved  : ~{} tokens of context garbage removed",
+                rep.est_tokens_saved
             );
             println!(
                 "Breakdown          : lossless={} deduped={} squeezed={} stale_reads={} old_stubs={}",

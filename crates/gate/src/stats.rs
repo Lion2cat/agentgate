@@ -1,4 +1,4 @@
-//! Bounded, zero-bloat telemetry store for AgentGate (`~/.agentgate/stats.json`).
+//! Bounded, zero-bloat hygiene & context-cleaning telemetry store (`~/.agentgate/stats.json`).
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -20,8 +20,6 @@ pub struct ModelStats {
     pub cache_read_tokens: u64,
     pub cache_creation_tokens: u64,
     pub cleaned_tokens_saved: u64,
-    pub cost_usd: f64,
-    pub saved_usd: f64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -39,11 +37,10 @@ pub struct RequestEvent {
     pub input_tokens: u64,
     pub output_tokens: u64,
     pub cache_read_tokens: u64,
-    pub cost_usd: f64,
-    pub saved_usd: f64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct StatsSnapshot {
     pub total_requests: u64,
     pub total_errors: u64,
@@ -55,13 +52,11 @@ pub struct StatsSnapshot {
     pub total_output_tokens: u64,
     pub total_cache_read_tokens: u64,
     pub total_cache_creation_tokens: u64,
-    pub total_cost_usd: f64,
-    pub total_saved_usd: f64,
     pub disk_bytes_reclaimed: u64,
+    pub disk_items_cleaned: u64,
     pub by_model: BTreeMap<String, ModelStats>,
     pub scan_alerts: VecDeque<String>,
     pub recent: VecDeque<RequestEvent>,
-    #[serde(default)]
     pub watched_cursors: BTreeMap<String, u64>,
 }
 
@@ -85,6 +80,14 @@ impl StatsSnapshot {
             let saved = self.total_raw_chars.saturating_sub(self.total_cleaned_chars);
             (saved as f64 / self.total_raw_chars as f64) * 100.0
         }
+    }
+
+    /// Active context window size of the most recent turn (`input + cache_read`).
+    pub fn latest_context_tokens(&self) -> u64 {
+        self.recent
+            .front()
+            .map(|ev| ev.input_tokens + ev.cache_read_tokens)
+            .unwrap_or(0)
     }
 }
 
@@ -119,8 +122,6 @@ impl StatsStore {
         g.total_input_tokens += ev.input_tokens;
         g.total_output_tokens += ev.output_tokens;
         g.total_cache_read_tokens += ev.cache_read_tokens;
-        g.total_cost_usd += ev.cost_usd;
-        g.total_saved_usd += ev.saved_usd;
 
         let key = format!("{}/{}", ev.routed_provider, ev.routed_model);
         let m = g.by_model.entry(key).or_default();
@@ -132,8 +133,6 @@ impl StatsStore {
         m.output_tokens += ev.output_tokens;
         m.cache_read_tokens += ev.cache_read_tokens;
         m.cleaned_tokens_saved += ev.est_tokens_saved;
-        m.cost_usd += ev.cost_usd;
-        m.saved_usd += ev.saved_usd;
 
         for a in alerts {
             if !g.scan_alerts.iter().any(|x| x == &a) {
@@ -153,11 +152,12 @@ impl StatsStore {
         let _ = self.persist(&cloned);
     }
 
-    pub fn record_disk_reclaimed(&self, bytes: u64) {
-        if bytes == 0 {
+    pub fn record_disk_reclaimed(&self, items: usize, bytes: u64) {
+        if items == 0 && bytes == 0 {
             return;
         }
         let mut g = self.inner.lock().unwrap();
+        g.disk_items_cleaned += items as u64;
         g.disk_bytes_reclaimed += bytes;
         let cloned = g.clone();
         drop(g);
